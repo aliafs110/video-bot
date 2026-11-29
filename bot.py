@@ -24,7 +24,12 @@ def send(chat, text, reply=None):
 def edit(chat, mid, text):
     tg("editMessageText", chat_id=chat, message_id=mid, text=text)
 
-CLIENTS = [None, "tv,web_safari", "android,ios", "mweb"]
+CLIENTS = [None, "tv,web_safari", "mweb"]
+PROXIES = [None] + ([os.environ["WARP_PROXY"]] if os.environ.get("WARP_PROXY") else [])
+COOKIES = None
+if os.environ.get("YT_COOKIES", "").strip():
+    COOKIES = os.path.join(tempfile.gettempdir(), "yt_cookies.txt")
+    open(COOKIES, "w").write(os.environ["YT_COOKIES"].strip() + "\n")
 
 def download(url, height, audio=False):
     d = tempfile.mkdtemp()
@@ -34,15 +39,18 @@ def download(url, height, audio=False):
         fmt = ["-f", f"bv*[height<={height}][vcodec^=avc1]+ba[ext=m4a]/b[height<={height}][ext=mp4]/bv*[height<={height}]+ba/b[height<={height}]/b",
                "--merge-output-format", "mp4", "--remux-video", "mp4"]
     last = ""
-    for c in CLIENTS:
+    for px, c in [(px, c) for px in PROXIES for c in CLIENTS]:
         cmd = ["yt-dlp", "--no-playlist", "--no-warnings", "-o", os.path.join(d, "%(title).80s.%(ext)s"), *fmt]
         if c: cmd += ["--extractor-args", f"youtube:player_client={c}"]
+        if px: cmd += ["--proxy", px]
+        if COOKIES: cmd += ["--cookies", COOKIES]
         cmd.append(url)
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
         files = [f for f in glob.glob(os.path.join(d, "*")) if not f.endswith((".part", ".ytdl"))]
         if p.returncode == 0 and files:
             return d, max(files, key=os.path.getsize), ""
         last = (p.stderr or p.stdout)[-400:]
+        print("try failed", px, c, last.strip().splitlines()[-1:] if last.strip() else "")
         for f in glob.glob(os.path.join(d, "*")): os.remove(f)
     return d, None, last
 
@@ -83,8 +91,8 @@ def handle(msg):
             shutil.rmtree(d, ignore_errors=True)
     msg_txt = "❌ دانلود نشد."
     if f is None and err:
-        if "Sign in" in err or "bot" in err.lower():
-            msg_txt += "\nیوتیوب موقتاً جلوی دانلود را گرفته. چند دقیقه‌ی دیگر دوباره بفرستید."
+        if "Sign in" in err or "not a bot" in err:
+            msg_txt += "\nیوتیوب جلوی دانلود را گرفت."
         elif "Unsupported URL" in err:
             msg_txt += "\nاین لینک پشتیبانی نمی‌شود."
         else:
@@ -92,6 +100,9 @@ def handle(msg):
     else:
         msg_txt += f"\nحجم ویدیو بیشتر از {MAX_MB} مگابایت است (محدودیت تلگرام برای ربات‌ها). ویدیوی کوتاه‌تری بفرستید یا کنار لینک بنویسید: صدا"
     print("FAIL", url, err)
+    if err:
+        tail = [l for l in err.strip().splitlines() if l.strip()][-1:]
+        if tail: msg_txt += "\n\n(کد خطا: " + tail[0][:180] + ")"
     if smid: edit(chat, smid, msg_txt)
     else: send(chat, msg_txt, mid)
 
