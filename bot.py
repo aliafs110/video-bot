@@ -32,7 +32,7 @@ FAILS = 0
 RESTART = False
 
 def warp(*a):
-    try: return subprocess.run(["warp-cli", "--accept-tos", *a], capture_output=True, text=True, timeout=60).stdout
+    try: return subprocess.run(["warp-cli", "--accept-tos", *a], capture_output=True, text=True, timeout=20).stdout
     except Exception as e: return str(e)
 
 def rotate_warp():
@@ -58,16 +58,19 @@ def download(url, height, audio=False):
                "--merge-output-format", "mp4", "--remux-video", "mp4"]
     last = ""
     combos = [(px, c) for px in PROXIES for c in CLIENTS]
-    if HAS_WARP: combos += [("ROTATE", None), (WARP, None), (WARP, "tv,web_safari"), ("ROTATE", None), (WARP, None), (WARP, "mweb")]
+    if HAS_WARP: combos += [("ROTATE", None), (WARP, None), (WARP, "tv,web_safari")]
     for px, c in combos:
         if px == "ROTATE":
             rotate_warp(); continue
-        cmd = ["yt-dlp", "--no-playlist", "--no-warnings", "-o", os.path.join(d, "%(title).80s.%(ext)s"), *fmt]
+        cmd = ["yt-dlp", "--no-playlist", "--no-warnings", "--socket-timeout", "15", "--retries", "2", "-o", os.path.join(d, "%(title).80s.%(ext)s"), *fmt]
         if c: cmd += ["--extractor-args", f"youtube:player_client={c}"]
         if px: cmd += ["--proxy", px]
         if COOKIES: cmd += ["--cookies", COOKIES]
         cmd.append(url)
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
+        try:
+            p = subprocess.run(cmd, capture_output=True, text=True, timeout=240)
+        except subprocess.TimeoutExpired:
+            last = "timeout"; print("try timeout", px, c); continue
         files = [f for f in glob.glob(os.path.join(d, "*")) if not f.endswith((".part", ".ytdl"))]
         if p.returncode == 0 and files:
             return d, max(files, key=os.path.getsize), ""
@@ -244,6 +247,10 @@ def main():
         if not res.get("ok"):
             print("poll fail", res); time.sleep(10); continue
         for u in res.get("result", []):
+            if RESTART:
+                msg = u.get("message")
+                if msg: send(msg["chat"]["id"], "🔄 ربات در حال تعویض سرور است. این لینک را چند دقیقه‌ی دیگر خودش جواب می‌دهد.")
+                break
             offset = u["update_id"] + 1
             msg = u.get("message")
             if msg:
